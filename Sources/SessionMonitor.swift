@@ -52,12 +52,61 @@ struct LiveSession: Identifiable, Hashable {
     var kind: String? = nil
     /// Background sessions' short id, as used by `claude attach <id>`.
     var jobId: String? = nil
+    /// The git branch checked out in the session's folder (what Claude Desktop shows as its worktree).
+    var branch: String? = nil
     var id: pid_t { pid }
 
     var isBackground: Bool { kind == "bg" || kind == "daemon-worker" }
     var where_: String { isDesktop ? "Desktop" : isBackground ? "Background" : "Terminal" }
 
     var folderName: String { URL(fileURLWithPath: cwd).lastPathComponent }
+
+    /// The project folder. Claude Code runs many sessions in a git worktree at
+    /// `<project>/.claude/worktrees/<name>-<hash>`; this returns `<project>` for those.
+    var projectPath: String {
+        if let r = cwd.range(of: "/.claude/worktrees/") { return String(cwd[..<r.lowerBound]) }
+        return cwd
+    }
+
+    /// Shown under a session's title. Worktree folders are named once, from a session's first task, and
+    /// Claude Desktop reuses them, so the folder name can look unrelated; the branch is what's current.
+    /// Clicking a session never uses this: it opens the session by its own id.
+    var projectName: String { URL(fileURLWithPath: projectPath).lastPathComponent }
+
+    /// "my-project · claude/fix-login-a1b2c3", or just the project.
+    var placeLabel: String { branch.map { "\(projectName) · \($0)" } ?? projectName }
+}
+
+enum Git {
+    /// The branch checked out at `folder` (or the short commit when detached), read straight from git's
+    /// files so it's cheap to refresh: `.git` is a directory in a normal checkout and a `gitdir:` pointer
+    /// file in a worktree. Nil when the folder isn't in a git repository.
+    static func branch(at folder: String) -> String? {
+        let fm = FileManager.default
+        var dir = URL(fileURLWithPath: folder)
+        for _ in 0..<8 {   // the session may run in a subfolder of the checkout
+            let dotGit = dir.appendingPathComponent(".git")
+            var isDir: ObjCBool = false
+            if fm.fileExists(atPath: dotGit.path, isDirectory: &isDir) {
+                var gitDir = dotGit
+                if !isDir.boolValue {
+                    guard let text = try? String(contentsOf: dotGit, encoding: .utf8),
+                          let line = text.split(separator: "\n").first, line.hasPrefix("gitdir:") else { return nil }
+                    let path = line.dropFirst("gitdir:".count).trimmingCharacters(in: .whitespaces)
+                    gitDir = URL(fileURLWithPath: path, relativeTo: dir).standardizedFileURL
+                }
+                guard let head = try? String(contentsOf: gitDir.appendingPathComponent("HEAD"), encoding: .utf8)
+                else { return nil }
+                let h = head.trimmingCharacters(in: .whitespacesAndNewlines)
+                if h.hasPrefix("ref: refs/heads/") { return String(h.dropFirst("ref: refs/heads/".count)) }
+                return h.count >= 7 ? "detached " + h.prefix(7) : nil
+            }
+            let parent = dir.deletingLastPathComponent()
+            if parent.path == dir.path { break }
+            dir = parent
+        }
+        return nil
+    }
 }
 
 struct InstanceStats: Equatable {
@@ -174,7 +223,7 @@ final class SessionMonitor: ObservableObject {
                     statusSince: Self.date(j["statusUpdatedAt"]),
                     startedAt: Self.date(j["startedAt"]),
                     isDesktop: isDesktop, accountID: account?.id, tty: isDesktop ? nil : proc.tty,
-                    kind: j["kind"] as? String, jobId: j["jobId"] as? String))
+                    kind: j["kind"] as? String, jobId: j["jobId"] as? String, branch: Git.branch(at: cwd)))
             }
         }
         // Terminal sessions that haven't registered yet (e.g. sitting at the "trust this folder?" question).
@@ -186,7 +235,8 @@ final class SessionMonitor: ObservableObject {
             out.append(LiveSession(
                 pid: p.pid, sessionId: "pid-\(p.pid)", hostSessionId: nil,
                 name: URL(fileURLWithPath: cwd).lastPathComponent, cwd: cwd, status: .starting, waitingFor: nil,
-                statusSince: nil, startedAt: nil, isDesktop: false, accountID: account?.id, tty: p.tty))
+                statusSince: nil, startedAt: nil, isDesktop: false, accountID: account?.id, tty: p.tty,
+                branch: Git.branch(at: cwd)))
         }
 
         lastRawStatus = lastRawStatus.filter { seenIDs.contains($0.key) }
@@ -272,6 +322,6 @@ private extension LiveSession {
     func with(status: SessionStatus) -> LiveSession {
         LiveSession(pid: pid, sessionId: sessionId, hostSessionId: hostSessionId, name: name, cwd: cwd,
                     status: status, waitingFor: waitingFor, statusSince: statusSince, startedAt: startedAt,
-                    isDesktop: isDesktop, accountID: accountID, tty: tty, kind: kind, jobId: jobId)
+                    isDesktop: isDesktop, accountID: accountID, tty: tty, kind: kind, jobId: jobId, branch: branch)
     }
 }

@@ -172,14 +172,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let login = config.accounts.first { $0.id == s.accountID }?.name ?? "Unknown login"
         let since = s.statusSince.map { Self.relative.localizedString(for: $0, relativeTo: Date()) } ?? ""
         let status = s.status == .needsYou ? (s.waitingFor.map { "needs you: \($0)" } ?? "needs you") : s.status.label
-        let detail = "\(s.folderName) · \(login) · \(s.where_) · \(status)\(since.isEmpty ? "" : " \(since)")"
+        let detail = "\(s.placeLabel) · \(login) · \(s.where_) · \(status)\(since.isEmpty ? "" : " \(since)")"
 
         let item = action(s.name) { [weak self] in self?.monitor.focus(s) }
         item.image = statusSymbol(s.status)
         if #available(macOS 14.4, *) { item.subtitle = detail } else { item.title = "\(s.name) — \(detail)" }
         item.toolTip = s.isBackground
-            ? "\(s.cwd)\nClick to open it in Terminal (claude attach \(s.jobId ?? ""))"
-            : "\(s.cwd)\nClick to bring it to the front"
+            ? "\(s.cwd)\(s.branch.map { "\nBranch \($0)" } ?? "")\nClick to open it in Terminal (claude attach \(s.jobId ?? ""))"
+            : "\(s.cwd)\(s.branch.map { "\nBranch \($0)" } ?? "")\nClick to bring it to the front"
         menu.addItem(item)
 
         if !s.isDesktop && !s.isBackground {
@@ -237,7 +237,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             if ws.mode == .terminal { primary.title = "\(ws.name) — Terminal" }
             primary.toolTip = exists ? ws.expandedPath : "Folder not found: \(ws.expandedPath)"
             if let hk = ws.hotkey { primary.badge = NSMenuItemBadge(string: "⌃⌥⌘\(hk)") }
-            let live = monitor.sessions.filter { $0.accountID == account.id && $0.cwd == ws.expandedPath }.count
+            let live = monitor.sessions.filter { $0.accountID == account.id && $0.projectPath == ws.expandedPath }.count
             if live > 0 { primary.toolTip! += "\n\(live) session\(live == 1 ? "" : "s") open here" }
             primary.isEnabled = exists
             menu.addItem(primary)
@@ -799,7 +799,7 @@ enum Main {
         print("Sessions (\(monitor.sessions.count)):")
         for s in monitor.sessions {
             let login = config.accounts.first { $0.id == s.accountID }?.name ?? "?"
-            print("   [\(s.status.label)] \(s.name) — \(s.folderName) · \(login) · \(s.where_)\(s.tty.map { " \($0)" } ?? "")\(s.jobId.map { " (attach \($0))" } ?? "")\(s.waitingFor.map { " · waiting for \($0)" } ?? "")")
+            print("   [\(s.status.label)] \(s.name) — \(s.placeLabel) · \(login) · \(s.where_)\(s.tty.map { " \($0)" } ?? "")\(s.jobId.map { " (attach \($0))" } ?? "")\(s.waitingFor.map { " · waiting for \($0)" } ?? "")")
         }
         print(String(format: "(usage scan took %.1fs)", usageSecs))
     }

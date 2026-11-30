@@ -57,11 +57,13 @@ The login's Status in Settings then shows who each one is signed in as. Settings
 
 ## Monitor
 
-- **Sessions** at the top of the menu lists every running Claude Code session, Desktop and Terminal, with its folder, login and state:
+- **Sessions** at the top of the menu lists every running Claude Code session, Desktop and Terminal, with its project and git branch, login and state:
   - *needs you*: waiting on a question or permission
   - *done*: finished since you last looked
   - *working* or *idle*
   - *starting*: for example, at the "trust this folder?" question
+
+  A session Claude Desktop runs in a worktree (`<project>/.claude/worktrees/<name>`) is shown under its project, and its tooltip gives the folder and branch. Claude Desktop names a worktree folder after the first session that used it and can hand it to a later session, so the branch says what a session is working on and the folder name may not.
 
   Click a session to jump to it: Desktop opens that exact session, Terminal brings its tab forward, and a background session (`claude --bg`) opens in Terminal with `claude attach`. ⌃-click stops a Terminal session. **More ▸ Background Sessions** opens Claude Code's agent view.
 - The **ant shows a count** when sessions need you or have finished.
