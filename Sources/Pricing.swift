@@ -4,8 +4,8 @@ import Foundation
 /// as of `Pricing.asOf`. Used to show what usage would cost at pay-as-you-go API rates; a Claude subscription
 /// is not billed this way. Bump `version` when prices change so cached usage is re-priced.
 enum Pricing {
-    static let version = 1
-    static let asOf = "25 Nov 2026"
+    static let version = 2
+    static let asOf = "22 Dec 2026"
     static let source = URL(string: "https://platform.claude.com/docs/en/about-claude/pricing")!
 
     struct Rates {
@@ -31,6 +31,7 @@ enum Pricing {
         ("claude-mythos-5-1", "Mythos 5.1", Rates(input: 10, output: 50, cacheReadMultiplier: 0.025)),
         ("claude-fable-5", "Fable 5", Rates(input: 10, output: 50, cacheReadMultiplier: 0.1)),
         ("claude-mythos-5", "Mythos 5", Rates(input: 10, output: 50, cacheReadMultiplier: 0.1)),
+        ("claude-opus-5-6", "Opus 5.6", Rates(input: 4, output: 20, cacheReadMultiplier: 0.05, fastInput: 8, fastOutput: 40)),
         ("claude-opus-5-5", "Opus 5.5", Rates(input: 4, output: 20, cacheReadMultiplier: 0.05, fastInput: 8, fastOutput: 40)),
         ("claude-opus-5", "Opus 5", Rates(input: 5, output: 25, cacheReadMultiplier: 0.1, fastInput: 10, fastOutput: 50)),
         ("claude-opus-4-8", "Opus 4.8", Rates(input: 5, output: 25, cacheReadMultiplier: 0.1, fastInput: 10, fastOutput: 50)),
@@ -39,6 +40,7 @@ enum Pricing {
         ("claude-opus-4-5", "Opus 4.5", Rates(input: 5, output: 25, cacheReadMultiplier: 0.1, supportsGeoMultiplier: false)),
         ("claude-opus-4-1", "Opus 4.1", Rates(input: 15, output: 75, cacheReadMultiplier: 0.1, supportsGeoMultiplier: false)),
         ("claude-opus-4", "Opus 4", Rates(input: 15, output: 75, cacheReadMultiplier: 0.1, supportsGeoMultiplier: false)),
+        ("claude-sonnet-5-6", "Sonnet 5.6", Rates(input: 2, output: 10, cacheReadMultiplier: 0.05)),
         ("claude-sonnet-5-5", "Sonnet 5.5", Rates(input: 2, output: 10, cacheReadMultiplier: 0.05)),
         ("claude-sonnet-5", "Sonnet 5", Rates(input: 2, output: 10, cacheReadMultiplier: 0.1)),
         ("claude-sonnet-4-6", "Sonnet 4.6", Rates(input: 3, output: 15, cacheReadMultiplier: 0.1)),
@@ -49,11 +51,19 @@ enum Pricing {
         ("claude-haiku-4-5", "Haiku 4.5", Rates(input: 1, output: 5, cacheReadMultiplier: 0.1, supportsGeoMultiplier: false)),
     ].sorted { $0.prefix.count > $1.prefix.count }
 
+    /// The table row for a model id. A newer point release that isn't listed yet (say claude-opus-5-9) gets no
+    /// row, rather than the name and price of the older model its id starts with (claude-opus-5).
+    private static func row(_ model: String) -> (prefix: String, name: String, rates: Rates)? {
+        guard let match = table.first(where: { model.hasPrefix($0.prefix) }) else { return nil }
+        let rest = model.dropFirst(match.prefix.count)
+        return rest.range(of: "^(-0)?($|[^0-9-]|-[^0-9]|-[0-9]{8})", options: .regularExpression) == nil ? nil : match
+    }
+
     static let webSearchPerRequest = 10.0 / 1000
 
     /// Short display name for a model id ("claude-opus-5-5" → "Opus 5.5"); unknown ids are shown as-is.
     static func displayName(_ model: String) -> String {
-        table.first { model.hasPrefix($0.prefix) }?.name ?? model
+        row(model)?.name ?? model
     }
 
     struct Usage {
@@ -70,7 +80,7 @@ enum Pricing {
 
     /// USD cost of one reply at API list prices; nil when the model isn't in the table.
     static func cost(model: String, _ u: Usage) -> Cost? {
-        guard let r = table.first(where: { model.hasPrefix($0.prefix) })?.rates else { return nil }
+        guard let r = row(model)?.rates else { return nil }
         var inRate = r.input, outRate = r.output
         if u.fast, let fi = r.fastInput, let fo = r.fastOutput { inRate = fi; outRate = fo }
         if let lp = r.longPrompt, u.input + u.cacheRead + u.cacheWrite5m + u.cacheWrite1h > lp.threshold {
