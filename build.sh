@@ -52,6 +52,9 @@ cat > "$OUT/Contents/Info.plist" <<PLIST
 </plist>
 PLIST
 
+# Claude API prices, used until the app has fetched a newer copy from GitHub.
+cp pricing.json "$OUT/Contents/Resources/pricing.json"
+
 # App icon, drawn by the app's own Brand code (the ant from antcodelabs.ai).
 ICONSET="build/AppIcon.iconset"
 rm -rf "$ICONSET"

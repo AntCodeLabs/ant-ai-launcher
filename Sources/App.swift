@@ -56,6 +56,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         usage.start()
         projects.start()
         UpdateChecker.shared.checkIfDue()
+        PriceUpdater.shared.checkIfDue()
 
         if CommandLine.arguments.contains("--settings") || store.config.accounts.allSatisfy({ $0.workspaces.isEmpty }) {
             openSettings()   // first run: nothing to launch yet, so show where to add folders
@@ -138,6 +139,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func menuWillOpen(_ menu: NSMenu) {
         UpdateChecker.shared.checkIfDue()
+        PriceUpdater.shared.checkIfDue()
         monitor.refresh()
         usage.refreshIfStale()
         projects.refresh()

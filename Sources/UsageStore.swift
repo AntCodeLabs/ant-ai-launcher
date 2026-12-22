@@ -99,7 +99,7 @@ final class UsageStore: ObservableObject {
     /// Versioned so a change in pricing or format re-reads the logs instead of reusing stale totals.
     private var cacheURL: URL {
         ConfigStore.shared.fileURL.deletingLastPathComponent()
-            .appendingPathComponent("usage-cache-v3-p\(Pricing.version).json")
+            .appendingPathComponent("usage-cache-v4-p\(Pricing.current?.fingerprint ?? "none").json")
     }
 
     func start() {
@@ -128,6 +128,18 @@ final class UsageStore: ObservableObject {
                 self.lastUpdated = Date()
                 self.isRefreshing = false
             }
+        }
+    }
+
+    /// Switches to new prices and works out the costs again from the logs.
+    func use(_ prices: PriceList) {
+        queue.async { [weak self] in   // after any scan in progress, so no file mixes old and new prices
+            guard let self else { return }
+            Pricing.use(prices)
+            self.files = [:]
+            self.claimed = [:]
+            self.loadCache()   // also removes the cache made with the old prices
+            DispatchQueue.main.async { self.refresh() }
         }
     }
 

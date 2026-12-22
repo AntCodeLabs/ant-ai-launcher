@@ -88,7 +88,7 @@ Everything is read from files Claude already keeps on your Mac:
 - the `oauthAccount` email in `.claude.json`
 - the "recently opened" list in Claude Desktop's Local Storage: the titles and links of projects, threads and chats
 
-The app never reads tokens, passwords or conversation text, and it never changes Claude's settings. Its only network request is a daily check of this repository's latest release.
+The app never reads tokens, passwords or conversation text, and it never changes Claude's settings. Its only network requests are two daily checks of this repository: the latest release, and the current Claude API prices in [`pricing.json`](pricing.json). Neither sends anything about you or your usage.
 
 The first time you open a folder in a running Claude, or focus a Terminal tab, macOS asks to let Clauncher control that app. That permission is what lets it hand Claude the folder.
 
@@ -117,6 +117,12 @@ Only Apple's Command Line Tools are needed (`xcode-select --install`).
 ```
 
 To rebuild the screenshots above after a UI or icon change, run `marketing/make-screenshots.sh`. It needs Google Chrome, and you edit the sample data in `marketing/pages/`.
+
+## Prices
+
+Usage costs use the Claude API list prices in [`pricing.json`](pricing.json). The app has a copy built in and fetches this one from `main` once a day, so a price change needs a commit here, not a new release.
+
+`tools/check-pricing.py` compares the file with [Anthropic's pricing page](https://platform.claude.com/docs/en/about-claude/pricing). When you change a price or add a model, set `updated` to the day's date: the app ignores a file older than its built-in copy. Keep models that have left the page, since older sessions still use them.
 
 ## Releasing
 
