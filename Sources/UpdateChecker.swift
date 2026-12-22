@@ -1,8 +1,8 @@
 import Foundation
 import Combine
 
-/// Checks GitHub Releases for a newer version, at most once a day. This is the app's only network request,
-/// and it sends nothing but a plain GET for the public release list.
+/// Checks GitHub Releases for a newer version, at most once a day. It sends nothing but a plain GET for the
+/// public release list. The app's only other network request is PriceUpdater's.
 final class UpdateChecker: ObservableObject {
     static let shared = UpdateChecker()
 
