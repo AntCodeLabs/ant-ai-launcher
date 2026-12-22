@@ -9,6 +9,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let store = ConfigStore.shared
     private let monitor = SessionMonitor.shared
     private let usage = UsageStore.shared
+    private let projects = ProjectStore.shared
     private var subscriptions = Set<AnyCancellable>()
     private var folderHotKeyIDs: [UInt32] = []
     static let autosaveName = "ClaudeLauncher"
@@ -40,7 +41,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             self?.popUpMenuAtPointer()
         }
         store.$config
-            .map { $0.accounts.flatMap { a in a.workspaces.map { "\(a.id)\($0.id)\($0.hotkey ?? 0)\($0.mode)" } } }
+            .map { $0.accounts.flatMap { a in
+                a.workspaces.map { "\(a.id)\($0.id)\($0.hotkey ?? 0)\($0.mode)" } + a.pins.map { "\(a.id)\($0.id)\($0.hotkey ?? 0)" }
+            } }
             .removeDuplicates()
             .sink { [weak self] _ in DispatchQueue.main.async { self?.registerFolderHotKeys() } }
             .store(in: &subscriptions)
@@ -51,6 +54,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             .store(in: &subscriptions)
         monitor.start()
         usage.start()
+        projects.start()
         UpdateChecker.shared.checkIfDue()
 
         if CommandLine.arguments.contains("--settings") || store.config.accounts.allSatisfy({ $0.workspaces.isEmpty }) {
@@ -136,6 +140,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         UpdateChecker.shared.checkIfDue()
         monitor.refresh()
         usage.refreshIfStale()
+        projects.refresh()
         // You've now seen the "done" sessions; clear them from the badge.
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in self?.monitor.markFinishedSeen() }
     }
@@ -227,6 +232,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         // Who's signed in + today's usage, and a warning if a sign-in is missing.
         for line in statusLines(account, isRunning: isRunning) { menu.addItem(info(line)) }
+
+        addProjects(account, to: menu)
 
         // Saved folders  (⌥ Terminal, ⇧ continue in Terminal)
         for ws in account.workspaces {
@@ -333,6 +340,102 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         more.image = NSImage(systemSymbolName: "ellipsis.circle", accessibilityDescription: nil)
         more.submenu = moreMenu(account, config: config)
         menu.addItem(more)
+    }
+
+    // MARK: Projects, threads and chats
+
+    /// Pinned places as rows of their own, then Projects ▸ (each with its threads) and Chats ▸.
+    private func addProjects(_ account: Account, to menu: NSMenu) {
+        for pin in account.pins {
+            guard let place = pin.place else { continue }
+            let row = action(pin.name, symbol: place.symbol) { [weak self] in self?.open(place, in: account) }
+            if let hk = pin.hotkey { row.badge = NSMenuItemBadge(string: "⌃⌥⌘\(hk)") }
+            row.toolTip = "\(Self.describe(place, in: account))\nHold ⇧ to unpin"
+            menu.addItem(row)
+            menu.addItem(action("Unpin “\(pin.name)”", symbol: "pin.slash", alternate: .shift) { [weak self] in
+                self?.unpin(place, from: account.id)
+            })
+        }
+
+        let groups = projects.projects(account)
+        let item = NSMenuItem(title: "Projects", action: nil, keyEquivalent: "")
+        item.image = NSImage(systemSymbolName: "square.stack.3d.up", accessibilityDescription: nil)
+        let sub = NSMenu(); sub.autoenablesItems = false
+        if groups.isEmpty {
+            sub.addItem(info("Projects you open in Claude appear here"))
+        }
+        let shownProjects = 12, shownThreads = 6
+        for g in groups.prefix(shownProjects) {
+            addPlace(g.place, title: g.title, lastOpened: g.lastOpened, account: account, to: sub)
+            for t in g.threads.prefix(shownThreads) {
+                addPlace(t.place, title: t.title, lastOpened: t.lastOpened, account: account, to: sub, indent: 1)
+            }
+        }
+        sub.addItem(.separator())
+        sub.addItem(action("Pin Copied Link…", symbol: "link") { [weak self] in self?.pinCopiedLink(account) })
+        if !groups.isEmpty { sub.addItem(info("⇧ pin or unpin")) }
+        item.submenu = sub
+        menu.addItem(item)
+
+        let chats = projects.chats(account)
+        if !chats.isEmpty {
+            let item = NSMenuItem(title: "Chats", action: nil, keyEquivalent: "")
+            item.image = NSImage(systemSymbolName: "message", accessibilityDescription: nil)
+            let sub = NSMenu(); sub.autoenablesItems = false
+            for c in chats.prefix(15) {
+                addPlace(c.place, title: c.title, lastOpened: c.lastOpened, account: account, to: sub)
+            }
+            sub.addItem(.separator())
+            sub.addItem(info("⇧ pin or unpin"))
+            item.submenu = sub
+            menu.addItem(item)
+        }
+    }
+
+    private func addPlace(_ place: ClaudePlace, title: String, lastOpened: Date, account: Account,
+                          to menu: NSMenu, indent: Int = 0) {
+        let row = action(title, symbol: place.symbol) { [weak self] in self?.open(place, in: account) }
+        row.indentationLevel = indent
+        row.toolTip = "\(Self.describe(place, in: account)) · opened \(Self.relative.localizedString(for: lastOpened, relativeTo: Date()))"
+        menu.addItem(row)
+        let pinned = account.pins.contains { $0.place == place }
+        let twin = pinned
+            ? action("Unpin “\(title)”", symbol: "pin.slash", alternate: .shift) { [weak self] in self?.unpin(place, from: account.id) }
+            : action("Pin “\(title)”", symbol: "pin", alternate: .shift) { [weak self] in self?.pin(place, name: title, to: account.id) }
+        twin.indentationLevel = indent
+        menu.addItem(twin)
+    }
+
+    private static func describe(_ place: ClaudePlace, in account: Account) -> String {
+        switch place.kind {
+        case .project: return "Project"
+        case .chat: return "Chat"
+        case .thread:
+            let project = place.projectID.flatMap { ProjectStore.shared.title(of: ClaudePlace(project: $0), in: account) }
+            return project.map { "Thread in \($0)" } ?? "Thread"
+        }
+    }
+
+    private func open(_ place: ClaudePlace, in account: Account) {
+        ClaudeInstances.open(account, url: place.url, claudeAppPath: store.config.claudeAppPath) { e in
+            if let e { Self.showError(e) }
+        }
+    }
+
+    private func pin(_ place: ClaudePlace, name: String, to accountID: UUID) {
+        guard let i = store.config.accounts.firstIndex(where: { $0.id == accountID }),
+              !store.config.accounts[i].pins.contains(where: { $0.place == place }) else { return }
+        store.config.accounts[i].pins.append(Pin(name: name, place: place))
+    }
+
+    private func unpin(_ place: ClaudePlace, from accountID: UUID) {
+        guard let i = store.config.accounts.firstIndex(where: { $0.id == accountID }) else { return }
+        store.config.accounts[i].pins.removeAll { $0.place == place }
+    }
+
+    private func pinCopiedLink(_ account: Account) {
+        guard let new = PinPrompt.run(for: account) else { return }
+        pin(new.place, name: new.name, to: account.id)
     }
 
     private func statusLines(_ account: Account, isRunning: Bool) -> [String] {
@@ -640,6 +743,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                     folderHotKeyIDs.append(id)
                 }
             }
+            for pin in account.pins {
+                guard let digit = pin.hotkey, let key = HotKeyCenter.digitKeys[digit], !used.contains(digit) else { continue }
+                used.insert(digit)
+                let accountID = account.id, pinID = pin.id
+                if let id = HotKeyCenter.shared.register(keyCode: key, modifiers: HotKeyCenter.controlOptionCommand, action: { [weak self] in
+                    guard let self,
+                          let a = self.store.config.accounts.first(where: { $0.id == accountID }),
+                          let place = a.pins.first(where: { $0.id == pinID })?.place else { return }
+                    self.open(place, in: a)
+                }) {
+                    folderHotKeyIDs.append(id)
+                }
+            }
         }
     }
 
@@ -728,6 +844,41 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 }
 
+/// Asks for a claude.ai project, thread or chat link and a name for it.
+enum PinPrompt {
+    static func run(for account: Account) -> (place: ClaudePlace, name: String)? {
+        NSApp.activate(ignoringOtherApps: true)
+        let copied = NSPasteboard.general.string(forType: .string).flatMap { ClaudePlace(link: $0) != nil ? $0 : nil }
+        let link = NSTextField(frame: NSRect(x: 0, y: 34, width: 420, height: 24))
+        link.placeholderString = "https://claude.ai/code/project/…"
+        link.stringValue = copied?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let name = NSTextField(frame: NSRect(x: 0, y: 0, width: 420, height: 24))
+        name.placeholderString = "Name in the menu"
+        name.stringValue = copied.flatMap { ClaudePlace(link: $0) }
+            .flatMap { ProjectStore.shared.title(of: $0, in: account) } ?? ""
+        let box = NSView(frame: NSRect(x: 0, y: 0, width: 420, height: 58))
+        box.addSubview(link); box.addSubview(name)
+
+        let alert = NSAlert()
+        alert.messageText = "Pin a project, thread or chat to \(account.name)"
+        alert.informativeText = "Paste a link copied from Claude. It opens in \(account.name)'s Claude, so use one that account can see."
+        alert.accessoryView = box
+        alert.addButton(withTitle: "Pin")
+        alert.addButton(withTitle: "Cancel")
+        alert.window.initialFirstResponder = copied == nil ? link : name
+        while alert.runModal() == .alertFirstButtonReturn {
+            guard let place = ClaudePlace(link: link.stringValue) else {
+                alert.informativeText = "That isn't a link to a Claude project, thread or chat. It should start with https://claude.ai/code/project/ or https://claude.ai/chat/."
+                continue
+            }
+            let typed = name.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+            let fallback = ProjectStore.shared.title(of: place, in: account) ?? place.kind.rawValue.capitalized
+            return (place, typed.isEmpty ? fallback : typed)
+        }
+        return nil
+    }
+}
+
 /// Wraps a closure so it can ride on an NSMenuItem's representedObject.
 final class MenuAction: NSObject {
     let run: () -> Void
@@ -777,6 +928,12 @@ enum Main {
         usage.start()
         spin(until: { usage.lastUpdated != nil }, timeout: 300)
         let usageSecs = Date().timeIntervalSince(t0)
+        let projects = ProjectStore.shared
+        var projectsRead = false
+        let t1 = Date()
+        projects.refresh { projectsRead = true }
+        spin(until: { projectsRead }, timeout: 30)
+        let projectSecs = Date().timeIntervalSince(t1)
 
         for a in config.accounts {
             let pid = running[a.resolvedDataDir].map { "running (pid \($0.processIdentifier))" } ?? "not running"
@@ -794,6 +951,12 @@ enum Main {
             }
             let recent = ClaudeConfigInfo.recentFolders(a, limit: 5)
             print("   Recent: " + (recent.isEmpty ? "none" : recent.map(\.name).joined(separator: ", ")))
+            for pin in a.pins { print("   Pinned \(pin.name)\(pin.hotkey.map { " [⌃⌥⌘\($0)]" } ?? "") → \(pin.place?.url.absoluteString ?? "unrecognised link")") }
+            for g in projects.projects(a) {
+                print("   Project \(g.title)" + (g.threads.isEmpty ? "" : ": " + g.threads.map(\.title).joined(separator: "; ")))
+            }
+            let chats = projects.chats(a)
+            if !chats.isEmpty { print("   Chats: " + chats.prefix(5).map(\.title).joined(separator: "; ")) }
             for w in a.workspaces { print("   Folder \(w.name) [\(w.mode.rawValue)\(w.hotkey.map { ", ⌃⌥⌘\($0)" } ?? "")] → \(ClaudeInstances.codeSessionURL(folder: w.expandedPath))") }
         }
         print("Sessions (\(monitor.sessions.count)):")
@@ -801,7 +964,7 @@ enum Main {
             let login = config.accounts.first { $0.id == s.accountID }?.name ?? "?"
             print("   [\(s.status.label)] \(s.name) — \(s.placeLabel) · \(login) · \(s.where_)\(s.tty.map { " \($0)" } ?? "")\(s.jobId.map { " (attach \($0))" } ?? "")\(s.waitingFor.map { " · waiting for \($0)" } ?? "")")
         }
-        print(String(format: "(usage scan took %.1fs)", usageSecs))
+        print(String(format: "(usage scan took %.1fs, projects %.2fs)", usageSecs, projectSecs))
     }
 
     private static func runCommandLineLaunch(_ args: [String]) -> Int32 {
