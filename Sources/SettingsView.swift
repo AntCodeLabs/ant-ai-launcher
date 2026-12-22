@@ -122,6 +122,7 @@ struct AccountEditor: View {
     let config: LauncherConfig
     @ObservedObject private var monitor = SessionMonitor.shared
     @ObservedObject private var usage = UsageStore.shared
+    @ObservedObject private var projects = ProjectStore.shared
 
     private var isRunning: Bool { ClaudeInstances.running()[account.resolvedDataDir] != nil }
     private var sessions: [LiveSession] { monitor.sessions.filter { $0.accountID == account.id } }
@@ -164,6 +165,7 @@ struct AccountEditor: View {
             } header: { Text("Claude Code in Terminal") }
 
             foldersSection
+            pinsSection
         }
         .formStyle(.grouped)
         .onAppear { usage.refreshIfStale() }
@@ -330,9 +332,57 @@ struct AccountEditor: View {
         }
     }
 
+    // MARK: Projects and threads
+
+    private var pinsSection: some View {
+        Section {
+            if account.pins.isEmpty {
+                Text("Nothing pinned. Recent projects and threads are always under Projects in the menu.")
+                    .foregroundStyle(.secondary)
+            }
+            ForEach($account.pins) { $pin in
+                PinRow(pin: $pin, account: account, usedHotkeys: usedHotkeys(excluding: pin.id)) {
+                    account.pins.removeAll { $0.id == pin.id }
+                } open: {
+                    guard let place = pin.place else { return }
+                    ClaudeInstances.open(account, url: place.url, claudeAppPath: config.claudeAppPath) { e in
+                        if let e { AppDelegate.showError(e) }
+                    }
+                }
+            }
+            .onMove { account.pins.move(fromOffsets: $0, toOffset: $1) }
+            HStack {
+                Menu("Pin Recent") {
+                    ForEach(projects.projects(account)) { g in
+                        Button(g.title) { pin(g.place, g.title) }
+                        ForEach(g.threads, id: \.place) { t in
+                            Button("    \(t.title)") { pin(t.place, t.title) }
+                        }
+                    }
+                }
+                .fixedSize()
+                .disabled(projects.projects(account).isEmpty)
+                Button("Pin a Link…") {
+                    if let new = PinPrompt.run(for: account) { pin(new.place, new.name) }
+                }
+            }
+        } header: {
+            Text("Pinned projects and threads")
+        } footer: {
+            Text("Recent ones come from Claude Desktop's own recently opened list on this Mac. Clauncher can't see projects you haven't opened here, so pin those with a link.")
+                .font(.caption).foregroundStyle(.secondary)
+        }
+    }
+
+    private func pin(_ place: ClaudePlace, _ name: String) {
+        guard !account.pins.contains(where: { $0.place == place }) else { return }
+        account.pins.append(Pin(name: name, place: place))
+    }
+
     private func usedHotkeys(excluding id: UUID) -> [Int: String] {
         var used: [Int: String] = [:]
         for a in ConfigStore.shared.config.accounts {
+            for p in a.pins where p.id != id { if let h = p.hotkey { used[h] = "\(a.name): \(p.name)" } }
             for w in a.workspaces where w.id != id { if let h = w.hotkey { used[h] = "\(a.name): \(w.name)" } }
         }
         return used
@@ -467,6 +517,52 @@ struct ModelBreakdown: View {
     }
 }
 
+// MARK: - Pinned project or thread
+
+struct PinRow: View {
+    @Binding var pin: Pin
+    let account: Account
+    let usedHotkeys: [Int: String]
+    var remove: () -> Void
+    var open: () -> Void
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: pin.place?.symbol ?? "questionmark.circle").foregroundStyle(.secondary)
+            VStack(alignment: .leading, spacing: 2) {
+                TextField("Menu title", text: $pin.name).textFieldStyle(.plain).font(.body)
+                Text(detail).font(.caption)
+                    .foregroundStyle(pin.place == nil ? Color.red : Color.secondary)
+                    .help(pin.link)
+            }
+            Spacer()
+            if let h = pin.hotkey, let other = usedHotkeys[h] {
+                Text("Also \(other)").font(.caption).foregroundStyle(.orange).lineLimit(1)
+            }
+            Picker("Shortcut", selection: $pin.hotkey) {
+                Text("No shortcut").tag(Int?.none)
+                ForEach(1...9, id: \.self) { d in
+                    Text("⌃⌥⌘\(d)" + (usedHotkeys[d].map { "  (\($0))" } ?? "")).tag(Int?.some(d))
+                }
+            }
+            .labelsHidden().fixedSize()
+            Button { open() } label: { Image(systemName: "play.fill") }
+                .buttonStyle(.borderless).help("Open in \(account.name)'s Claude").disabled(pin.place == nil)
+            Button { remove() } label: { Image(systemName: "trash") }
+                .buttonStyle(.borderless).help("Unpin")
+        }
+    }
+
+    private var detail: String {
+        guard let place = pin.place else { return "Link not recognised" }
+        guard place.kind == .thread, let id = place.projectID,
+              let project = ProjectStore.shared.title(of: ClaudePlace(project: id), in: account) else {
+            return place.kind.rawValue.capitalized
+        }
+        return "Thread in \(project)"
+    }
+}
+
 // MARK: - Folder row
 
 struct WorkspaceRow: View {
@@ -581,8 +677,8 @@ struct GeneralEditor: View {
             }
             Section("Shortcuts") {
                 LabeledContent("Open the menu anywhere", value: "⌃⌥⌘C")
-                LabeledContent("Open a folder", value: "⌃⌥⌘1 … 9 (set per folder)")
-                LabeledContent("In the menu", value: "⌥ other app · ⇧ continue · ⌃ quit / stop")
+                LabeledContent("Open a folder or pin", value: "⌃⌥⌘1 … 9 (set per folder or pin)")
+                LabeledContent("In the menu", value: "⌥ other app · ⇧ continue, or pin · ⌃ quit / stop")
             }
         }
         .formStyle(.grouped)

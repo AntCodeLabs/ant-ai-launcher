@@ -55,6 +55,14 @@ The login's Status in Settings then shows who each one is signed in as. Settings
 - **Start My Day** opens every folder you've marked for it.
 - **New Cloud Session…** runs `claude --cloud "<task>"` from a repo folder, signed in as that login. **More ▸ Claude Code on the Web** opens claude.ai/code, where cloud sessions live (the app can't list them: they don't run on your Mac).
 
+## Projects and threads
+
+- **Projects ▸** under each login lists the Claude Code projects you've opened in that login's Claude Desktop, each with its recent threads beneath it. Click one to open it in the right login. **Chats ▸** does the same for ordinary chats.
+- Hold **⇧** on a project, thread or chat to pin it to the login's menu. In Settings you can rename and reorder pins and give them a **⌃⌥⌘1…9** shortcut.
+- **Pin Copied Link…** pins anything you haven't opened on this Mac, from a link copied in Claude.
+
+The list comes from Claude Desktop's own "recently opened" list on your Mac, which holds the last 30 places. Clauncher remembers what it has seen for 60 days. It can't list projects you haven't opened here, because those are only in your claude.ai account.
+
 ## Monitor
 
 - **Sessions** at the top of the menu lists every running Claude Code session, Desktop and Terminal, with its project and git branch, login and state:
@@ -78,6 +86,7 @@ Everything is read from files Claude already keeps on your Mac:
 - the `usage` numbers in `<config>/projects/**.jsonl`
 - Desktop's `claude-code-sessions/`
 - the `oauthAccount` email in `.claude.json`
+- the "recently opened" list in Claude Desktop's Local Storage: the titles and links of projects, threads and chats
 
 The app never reads tokens, passwords or conversation text, and it never changes Claude's settings. Its only network request is a daily check of this repository's latest release.
 

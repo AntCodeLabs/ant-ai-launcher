@@ -57,6 +57,32 @@ struct Workspace: Codable, Identifiable, Hashable {
     var expandedPath: String { (path as NSString).expandingTildeInPath }
 }
 
+/// A project, thread or chat pinned to a login's menu.
+struct Pin: Codable, Identifiable, Hashable {
+    var id = UUID()
+    var name: String
+    /// The claude.ai link it opens.
+    var link: String
+    /// 1–9 → ⌃⌥⌘<digit>, shared with folders.
+    var hotkey: Int?
+
+    init(name: String, place: ClaudePlace) {
+        self.name = name
+        link = place.url.absoluteString.replacingOccurrences(of: "claude://", with: "https://")
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decodeIfPresent(UUID.self, forKey: .id) ?? UUID()
+        link = try c.decode(String.self, forKey: .link)
+        name = try c.decodeIfPresent(String.self, forKey: .name) ?? "Pinned"
+        hotkey = try c.decodeIfPresent(Int.self, forKey: .hotkey)
+    }
+
+    /// Nil when the link was hand-edited into something Clauncher doesn't recognise.
+    var place: ClaudePlace? { ClaudePlace(link: link) }
+}
+
 /// One Claude Desktop login, kept apart from the others by its own --user-data-dir.
 struct Account: Codable, Identifiable, Hashable {
     var id = UUID()
@@ -66,6 +92,7 @@ struct Account: Codable, Identifiable, Hashable {
     /// CLAUDE_CONFIG_DIR for terminal sessions. Empty means Claude Code's default (~/.claude).
     var cliConfigDir: String
     var workspaces: [Workspace]
+    var pins: [Pin] = []
 
     init(id: UUID = UUID(), name: String, dataDir: String, cliConfigDir: String = "", workspaces: [Workspace] = []) {
         self.id = id; self.name = name; self.dataDir = dataDir; self.cliConfigDir = cliConfigDir; self.workspaces = workspaces
@@ -78,6 +105,7 @@ struct Account: Codable, Identifiable, Hashable {
         dataDir = try c.decodeIfPresent(String.self, forKey: .dataDir) ?? ""
         cliConfigDir = try c.decodeIfPresent(String.self, forKey: .cliConfigDir) ?? ""
         workspaces = try c.decodeIfPresent([Workspace].self, forKey: .workspaces) ?? []
+        pins = try c.decodeIfPresent([Pin].self, forKey: .pins) ?? []
     }
 
     var isDefaultProfile: Bool { dataDir.trimmingCharacters(in: .whitespaces).isEmpty }
